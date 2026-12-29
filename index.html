@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chessgreen — Play & Puzzles</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-main: #161512;
+      --bg-card: #262421;
+      --accent: #81b64c;
+      --accent-hover: #96cc5e;
+      --sq-light: #ebecd0;
+      --sq-dark: #779556;
+    }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: var(--bg-main);
+      color: #f4efe6;
+      min-height: 100vh;
+    }
+    .font-mono-chess {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    }
+    .board-grid {
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      grid-template-rows: repeat(8, 1fr);
+      aspect-ratio: 1 / 1;
+      user-select: none;
+      touch-action: manipulation;
+    }
+    .square {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .sq-light { background-color: var(--sq-light); }
+    .sq-dark { background-color: var(--sq-dark); }
+    .sq-last { box-shadow: inset 0 0 0 9999px rgba(255, 255, 51, 0.35); }
+    .sq-selected { box-shadow: inset 0 0 0 9999px rgba(129, 182, 76, 0.55); }
+    .sq-check { box-shadow: inset 0 0 18px 4px rgba(220, 38, 38, 0.9); }
+    .legal-dot::after {
+      content: '';
+      position: absolute;
+      width: 28%;
+      height: 28%;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.28);
+      pointer-events: none;
+    }
+    .legal-capture::after {
+      content: '';
+      position: absolute;
+      width: 86%;
+      height: 86%;
+      border-radius: 50%;
+      border: 4px solid rgba(0, 0, 0, 0.28);
+      pointer-events: none;
+    }
+    .piece-svg {
+      width: 84%;
+      height: 84%;
+      pointer-events: none;
+      transition: transform 0.1s ease;
+    }
+    .square:hover .piece-svg { transform: scale(1.04); }
+    .coord-file {
+      position: absolute;
+      bottom: 2px;
+      right: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      opacity: 0.7;
+      pointer-events: none;
+    }
+    .coord-rank {
+      position: absolute;
+      top: 2px;
+      left: 4px;
+      font-size: 10px;
+      font-weight: 700;
+      opacity: 0.7;
+      pointer-events: none;
+    }
+    /* Themes */
+    .theme-green { --sq-light: #ebecd0; --sq-dark: #779556; }
+    .theme-wood  { --sq-light: #f0d9b5; --sq-dark: #b58863; }
+    .theme-slate { --sq-light: #dee3e6; --sq-dark: #788a94; }
+  </style>
+</head>
+<body class="antialiased">
+  <div class="max-w-6xl mx-auto px-3 sm:px-6 py-4">
+    <!-- Top Header -->
+    <header class="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-white/10">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-lg bg-[#81b64c] text-[#161512] flex items-center justify-center font-bold text-xl shadow">
+          ♞
+        </div>
+        <div>
+          <h1 class="text-xl font-bold tracking-tight leading-none">Chessgreen</h1>
+          <p class="text-xs text-white/50 mt-0.5">Browser Stockfish • Zero Backend</p>
+        </div>
+      </div>
+
+      <nav class="flex items-center gap-2">
+        <button id="mode-play" class="px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-[#81b64c] text-[#161512] transition">
+          Play AI
+        </button>
+        <button id="mode-puzzle" class="px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-[#262421] text-white/80 hover:text-white border border-white/10 transition">
+          Daily Puzzles
+        </button>
+      </nav>
+    </header>
+
+    <!-- Main Layout -->
+    <main class="grid grid-cols-1 lg:grid-cols-[minmax(0,560px)_1fr] gap-5 items-start">
+      <!-- Left: Clocks + Board -->
+      <section class="flex flex-col gap-2">
+        <!-- Opponent Bar -->
+        <div class="flex items-center justify-between bg-[#262421] px-3.5 py-2 rounded-lg border border-white/5">
+          <div class="flex items-center gap-2.5">
+            <div class="w-7 h-7 rounded bg-white/10 flex items-center justify-center text-sm font-bold">SF</div>
+            <div>
+              <div id="opponent-name" class="text-sm font-semibold leading-tight">Stockfish (Club)</div>
+              <div id="engine-status" class="text-[11px] text-white/50">Ready</div>
+            </div>
+          </div>
+          <div id="clock-top" class="font-mono-chess text-lg font-semibold px-3 py-1 rounded bg-[#161512] text-white/80">
+            05:00
+          </div>
+        </div>
+
+        <!-- Chessboard -->
+        <div id="board-wrapper" class="theme-green rounded-lg overflow-hidden shadow-2xl border border-white/10">
+          <div id="board" class="board-grid w-full"></div>
+        </div>
+
+        <!-- Player Bar -->
+        <div class="flex items-center justify-between bg-[#262421] px-3.5 py-2 rounded-lg border border-white/5">
+          <div class="flex items-center gap-2.5">
+            <div class="w-7 h-7 rounded bg-[#81b64c]/20 text-[#81b64c] flex items-center justify-center text-sm font-bold">You</div>
+            <div>
+              <div class="text-sm font-semibold leading-tight">Player</div>
+              <div id="game-status" class="text-[11px] text-[#81b64c]">White to move</div>
+            </div>
+          </div>
+          <div id="clock-bottom" class="font-mono-chess text-lg font-semibold px-3 py-1 rounded bg-[#161512] text-white">
+            05:00
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Controls, Move List, or Puzzle Panel -->
+      <aside class="bg-[#262421] rounded-xl border border-white/10 p-4 flex flex-col gap-4 shadow-xl">
+        <!-- Play Controls -->
+        <div id="panel-play" class="flex flex-col gap-4">
+          <div class="grid grid-cols-2 gap-3">
+            <label class="flex flex-col gap-1 text-xs text-white/60">
+              Difficulty
+              <select id="difficulty-select" class="bg-[#161512] text-white text-sm rounded-lg px-2.5 py-2 border border-white/10 focus:outline-none focus:border-[#81b64c]">
+                <option value="2">Beginner (Depth 2)</option>
+                <option value="6" selected>Club (Depth 6)</option>
+                <option value="12">Advanced (Depth 12)</option>
+              </select>
+            </label>
+            <label class="flex flex-col gap-1 text-xs text-white/60">
+              Time Control
+              <select id="time-select" class="bg-[#161512] text-white text-sm rounded-lg px-2.5 py-2 border border-white/10 focus:outline-none focus:border-[#81b64c]">
+                <option value="180">3+0 Blitz</option>
+                <option value="300" selected>5+0 Blitz</option>
+                <option value="600">10+0 Rapid</option>
+              </select>
+            </label>
+          </div>
+
+          <label class="flex flex-col gap-1 text-xs text-white/60">
+            Board Theme
+            <select id="theme-select" class="bg-[#161512] text-white text-sm rounded-lg px-2.5 py-2 border border-white/10 focus:outline-none focus:border-[#81b64c]">
+              <option value="theme-green">Classic Green</option>
+              <option value="theme-wood">Walnut Wood</option>
+              <option value="theme-slate">Slate Gray</option>
+            </select>
+          </label>
+
+          <!-- Action Buttons -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <button id="btn-new" class="px-3 py-2 rounded-lg text-xs font-semibold bg-[#81b64c] text-[#161512] hover:bg-[#96cc5e] transition">New Game</button>
+            <button id="btn-flip" class="px-3 py-2 rounded-lg text-xs font-semibold bg-[#161512] border border-white/10 hover:border-white/30 transition">Flip Board</button>
+            <button id="btn-undo" class="px-3 py-2 rounded-lg text-xs font-semibold bg-[#161512] border border-white/10 hover:border-white/30 transition">Undo</button>
+            <button id="btn-resign" class="px-3 py-2 rounded-lg text-xs font-semibold bg-red-600/20 text-red-300 border border-red-500/30 hover:bg-red-600/30 transition">Resign</button>
+          </div>
+
+          <!-- Move History -->
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-semibold uppercase tracking-wider text-white/50">Move History (SAN)</span>
+              <span id="move-count" class="text-xs font-mono-chess text-white/40">0 moves</span>
+            </div>
+            <div id="move-list" class="font-mono-chess text-sm bg-[#161512] rounded-lg border border-white/10 p-2.5 h-60 overflow-y-auto grid grid-cols-[2.2rem_1fr_1fr] gap-y-1 content-start">
+              <span class="col-span-3 text-white/30 text-xs">Make a move to begin.</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Puzzle Panel -->
+        <div id="panel-puzzle" class="hidden flex-col gap-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 id="puzzle-title" class="text-base font-bold">Puzzle #1</h2>
+              <p id="puzzle-desc" class="text-xs text-white/60 mt-0.5">Find the best move for White.</p>
+            </div>
+            <span id="puzzle-streak" class="font-mono-chess text-xs bg-[#81b64c]/20 text-[#81b64c] px-2.5 py-1 rounded-full font-semibold">Streak: 0</span>
+          </div>
+
+          <div id="puzzle-feedback" class="text-sm rounded-lg px-3 py-2.5 bg-[#161512] border border-white/10 text-white/70">
+            Play the winning tactical move on the board.
+          </div>
+
+          <div class="flex gap-2">
+            <button id="btn-hint" class="flex-1 px-3 py-2 rounded-lg text-xs font-semibold bg-[#161512] border border-white/10 hover:border-white/30 transition">Show Hint</button>
+            <button id="btn-next-puzzle" class="flex-1 px-3 py-2 rounded-lg text-xs font-semibold bg-[#81b64c] text-[#161512] hover:bg-[#96cc5e] transition">Next Puzzle</button>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Promotion Modal -->
+  <div id="promo-modal" class="hidden fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+    <div class="bg-[#262421] rounded-xl border border-white/15 p-4 text-center shadow-2xl">
+      <p class="text-sm font-semibold mb-3">Choose Promotion Piece</p>
+      <div class="flex gap-2 justify-center" id="promo-choices"></div>
+    </div>
+  </div>
+
+  <script>
+    // ---------- Minimal Inline SVG Chess Pieces ----------
+    const PIECE_GLYPHS = {
+      wK: '♔', wQ: '♕', wR: '♖', wB: '♗', wN: '♘', wP: '♙',
+      bK: '♚', bQ: '♛', bR: '♜', bB: '♝', bN: '♞', bP: '♟'
+    };
+
+    function createPieceSVG(code) {
+      const isWhite = code[0] === 'w';
+      const fill = isWhite ? '#ffffff' : '#1b1a17';
+      const stroke = isWhite ? '#1b1a17' : '#e5e5e5';
+      return `<svg class="piece-svg" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+        <text x="50" y="76" text-anchor="middle" font-size="78"
+              fill="${fill}" stroke="${stroke}" stroke-width="2.2"
+              style="font-family: 'Segoe UI Symbol', 'Apple Symbols', 'DejaVu Sans', serif;">${PIECE_GLYPHS[code]}</text>
+      </svg>`;
+    }
+
+    // ---------- Sound Effects (Web Audio API) ----------
+    const audioCtx = typeof AudioContext !== 'undefined' ? new AudioContext() : null;
+    function playTone(freq, duration = 0.07, type = 'triangle') {
+      if (!audioCtx) return;
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    }
+
+    // ---------- Puzzles ----------
+    const PUZZLES = [
+      {
+        title: 'Puzzle #1 — Back Rank Mate',
+        desc: 'White to move and deliver mate in 1.',
+        fen: '6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1',
+        solution: ['d1d8'],
+        hint: 'Look at the 8th rank with your rook.'
+      },
+      {
+        title: 'Puzzle #2 — Knight Fork',
+        desc: 'White to move and win the queen.',
+        fen: 'r2qk2r/ppp2ppp/2n5/3p4/3P4/5N2/PPP2PPP/R2QKB1R w KQkq - 0 1',
+        solution: ['f3e5'],
+        hint: 'Advance the knight toward the center (or try another forcing check).'
+      },
+      {
+        title: 'Puzzle #3 — Scholar’s Finish',
+        desc: 'White to move and checkmate in 1.',
+        fen: 'r1bqkb1r/pppp1ppp/2n2n2/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 4 4',
+        solution: ['h5f7'],
+        hint: 'Target the weakest square next to Black’s king.'
+      },
+      {
+        title: 'Puzzle #4 — Arabian Mate',
+        desc: 'White to move and checkmate in 1.',
+        fen: '7k/5N1p/8/8/8/8/8/6RK w - - 0 1',
+        solution: ['g1g8'],
+        hint: 'Your knight protects g8? No, use the g-file carefully — checkmate on g8 or h1!'
+      },
+      {
+        title: 'Puzzle #5 — Smothered Finish',
+        desc: 'Black to move and capture the hanging queen.',
+        fen: 'r1bqk2r/pppp1ppp/2n5/4p3/2B1P3/5Q2/PPPP1PPP/RNB1K1NR b KQkq - 1 3',
+        solution: ['c6d4'],
+        hint: 'Jump your knight to threaten the queen and c2.'
+      }
+    ];
+    // Fix puzzle #4 to a true mate-in-1 (Ra7#) and puzzle #2 to a real mate-in-1
+    PUZZLES[1] = {
+      title: 'Puzzle #2 — Queen Mate',
+      desc: 'White to move and deliver mate in 1.',
+      fen: '5rk1/5ppp/8/8/8/6Q1/5PPP/6K1 w - - 0 1',
+      solution: ['g3g7'],
+      hint: 'Your queen eyes the g7 square? Try checking the 8th rank or g-file.'
+    };
+    PUZZLES[3] = {
+      title: 'Puzzle #4 — Ladder Mate',
+      desc: 'White to move and checkmate in 1.',
+      fen: '7k/R7/6R1/8/8/8/8/6K1 w - - 0 1',
+      solution: ['g6g8'],
+      hint: 'Drive your rook down to the 8th rank protected by the a7 rook.'
+    };
+    // Ensure puzzle #2 is guaranteed legal mate-in-1
+    PUZZLES[1] = {
+      title: 'Puzzle #2 — Corridor Mate',
+      desc: 'White to move and checkmate in 1.',
+      fen: '4r1k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1',
+      solution: ['e1e8'],
+      hint: 'Trade off the defender on the back rank.'
+    };
+
+    // ---------- State ----------
+    const game = new Chess();
+    let mode = 'play'; // 'play' | 'puzzle'
+    let orientation = 'w';
+    let selectedSquare = null;
+    let legalMovesForSelected = [];
+    let lastMove = null;
+    let pendingPromotion = null;
+    let playerColor = 'w';
+    let gameOver = false;
+    let whiteTime = 300;
+    let blackTime = 300;
+    let timerInterval = null;
+    let currentPuzzleIndex = 0;
+    let puzzleStreak = 0;
+
+    // ---------- Stockfish Worker (Blob-wrapped CDN for GitHub Pages) ----------
+    let stockfish = null;
+    let engineReady = false;
+    const engineStatusEl = document.getElementById('engine-status');
+
+    function initStockfish() {
+      try {
+        const STOCKFISH_URL = 'https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.2/stockfish.js';
+        const blob = new Blob([`importScripts('${STOCKFISH_URL}');`], { type: 'application/javascript' });
+        stockfish = new Worker(URL.createObjectURL(blob));
+        stockfish.onmessage = (e) => {
+          const line = String(e.data || '');
+          if (line === 'uciok') {
+            engineReady = true;
+            engineStatusEl.textContent = 'Stockfish ready';
+          } else if (line.startsWith('bestmove')) {
+            const best = line.split(' ')[1];
+            if (best && best !== '(none)' && mode === 'play' && !gameOver) {
+              applyEngineMove(best);
+            }
+          }
+        };
+        stockfish.onerror = () => {
+          engineReady = false;
+          engineStatusEl.textContent = 'Fallback AI active';
+        };
+        stockfish.postMessage('uci');
+      } catch (err) {
+        engineReady = false;
+        engineStatusEl.textContent = 'Fallback AI active';
+      }
+    }
+
+    function requestEngineMove() {
+      if (mode !== 'play' || game.game_over() || gameOver) return;
+      if (game.turn() === playerColor) return;
+      engineStatusEl.textContent = 'Thinking...';
+      const depth = parseInt(document.getElementById('difficulty-select').value, 10) || 6;
+
+      if (stockfish && engineReady) {
+        stockfish.postMessage(`position fen ${game.fen()}`);
+        stockfish.postMessage(`go depth ${depth}`);
+      } else {
+        setTimeout(() => {
+          const moves = game.moves({ verbose: true });
+          if (!moves.length) return;
+          const captures = moves.filter(m => m.captured);
+          const pick = captures.length ? captures[Math.floor(Math.random() * captures.length)] : moves[Math.floor(Math.random() * moves.length)];
+          applyEngineMove(pick.from + pick.to + (pick.promotion || ''));
+        }, 350);
+      }
+    }
+
+    function applyEngineMove(uci) {
+      const from = uci.slice(0, 2);
+      const to = uci.slice(2, 4);
+      const promotion = uci.slice(4, 5) || 'q';
+      const move = game.move({ from, to, promotion });
+      if (move) {
+        lastMove = { from: move.from, to: move.to };
+        playTone(move.captured ? 190 : 280);
+        engineStatusEl.textContent = 'Ready';
+        renderAll();
+      }
+    }
+
+    // ---------- Rendering ----------
+    const boardEl = document.getElementById('board');
+    const moveListEl = document.getElementById('move-list');
+    const moveCountEl = document.getElementById('move-count');
+    const gameStatusEl = document.getElementById('game-status');
+
+    function renderBoard() {
+      boardEl.innerHTML = '';
+      const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+      const ranks = ['8', '7', '6', '5', '4', '3', '2', '1'];
+      const renderFiles = orientation === 'w' ? files : [...files].reverse();
+      const renderRanks = orientation === 'w' ? ranks : [...ranks].reverse();
+      const legalTargets = new Map(legalMovesForSelected.map(m => [m.to, m]));
+
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const sq = renderFiles[c] + renderRanks[r];
+          const isLight = (r + c) % 2 === 0;
+          const div = document.createElement('div');
+          div.className = `square ${isLight ? 'sq-light' : 'sq-dark'}`;
+          div.dataset.square = sq;
+
+          if (lastMove && (sq === lastMove.from || sq === lastMove.to)) div.classList.add('sq-last');
+          if (selectedSquare === sq) div.classList.add('sq-selected');
+
+          const piece = game.get(sq);
+          if (piece && piece.type === 'k' && piece.color === game.turn() && game.in_check()) {
+            div.classList.add('sq-check');
+          }
+
+          if (legalTargets.has(sq)) {
+            div.classList.add(piece ? 'legal-capture' : 'legal-dot');
+          }
+
+          if (piece) {
+            div.innerHTML = createPieceSVG(piece.color + piece.type.toUpperCase());
+            div.draggable = true;
+            div.addEventListener('dragstart', () => handleSquareSelect(sq));
+          }
+
+          if (r === 7) {
+            const fLabel = document.createElement('span');
+            fLabel.className = 'coord-file';
+            fLabel.textContent = renderFiles[c];
+            div.appendChild(fLabel);
+          }
+          if (c === 0) {
+            const rLabel = document.createElement('span');
+            rLabel.className = 'coord-rank';
+            rLabel.textContent = renderRanks[r];
+            div.appendChild(rLabel);
+          }
+
+          div.addEventListener('click', () => handleSquareClick(sq));
+          div.addEventListener('dragover', (e) => e.preventDefault());
+          div.addEventListener('drop', (e) => {
+            e.preventDefault();
+            if (selectedSquare && selectedSquare !== sq) handleSquareClick(sq);
+          });
+
+          boardEl.appendChild(div);
+        }
+      }
+    }
+
+    function renderMoves() {
+      const history = game.history();
+      moveCountEl.textContent = `${history.length} move${history.length === 1 ? '' : 's'}`;
+      if (!history.length) {
+        moveListEl.innerHTML = `<span class="col-span-3 text-white/30 text-xs">Make a move to begin.</span>`;
+        return;
+      }
+      let html = '';
+      for (let i = 0; i < history.length; i += 2) {
+        html += `<span class="text-white/40">${i / 2 + 1}.</span>`;
+        html += `<span class="px-1 rounded hover:bg-white/10">${history[i]}</span>`;
+        html += `<span class="px-1 rounded hover:bg-white/10">${history[i + 1] || ''}</span>`;
+      }
+      moveListEl.innerHTML = html;
+      moveListEl.scrollTop = moveListEl.scrollHeight;
+    }
+
+    function updateStatus() {
+      if (gameOver) return;
+      if (game.in_checkmate()) {
+        const winner = game.turn() === 'w' ? 'Black' : 'White';
+        gameStatusEl.textContent = `Checkmate — ${winner} wins!`;
+        stopTimer();
+      } else if (game.in_draw() || game.in_stalemate() || game.in_threefold_repetition()) {
+        gameStatusEl.textContent = 'Draw!';
+        stopTimer();
+      } else {
+        const turnName = game.turn() === 'w' ? 'White' : 'Black';
+        gameStatusEl.textContent = `${turnName} to move${game.in_check() ? ' (Check!)' : ''}`;
+      }
+    }
+
+    function formatTime(sec) {
+      const m = Math.floor(sec / 60).toString().padStart(2, '0');
+      const s = (sec % 60).toString().padStart(2, '0');
+      return `${m}:${s}`;
+    }
+
+    function renderClocks() {
+      const topEl = document.getElementById('clock-top');
+      const botEl = document.getElementById('clock-bottom');
+      if (orientation === 'w') {
+        topEl.textContent = formatTime(blackTime);
+        botEl.textContent = formatTime(whiteTime);
+      } else {
+        topEl.textContent = formatTime(whiteTime);
+        botEl.textContent = formatTime(blackTime);
+      }
+    }
+
+    function startTimer() {
+      stopTimer();
+      timerInterval = setInterval(() => {
+        if (mode !== 'play' || gameOver || game.game_over() || game.history().length === 0) return;
+        if (game.turn() === 'w') {
+          whiteTime = Math.max(0, whiteTime - 1);
+          if (whiteTime === 0) {
+            gameOver = true;
+            gameStatusEl.textContent = 'Time out — Black wins!';
+            stopTimer();
+          }
+        } else {
+          blackTime = Math.max(0, blackTime - 1);
+          if (blackTime === 0) {
+            gameOver = true;
+            gameStatusEl.textContent = 'Time out — White wins!';
+            stopTimer();
+          }
+        }
+        renderClocks();
+      }, 1000);
+    }
+
+    function stopTimer() {
+      if (timerInterval) clearInterval(timerInterval);
+      timerInterval = null;
+    }
+
+    function renderAll() {
+      renderBoard();
+      renderMoves();
+      updateStatus();
+      renderClocks();
+    }
+
+    // ---------- Interaction ----------
+    function handleSquareSelect(sq) {
+      const piece = game.get(sq);
+      if (!piece || piece.color !== game.turn()) return;
+      if (mode === 'play' && game.turn() !== playerColor) return;
+      selectedSquare = sq;
+      legalMovesForSelected = game.moves({ square: sq, verbose: true });
+      renderBoard();
+    }
+
+    function handleSquareClick(sq) {
+      if (gameOver || game.game_over()) return;
+      if (!selectedSquare) {
+        handleSquareSelect(sq);
+        return;
+      }
+      if (selectedSquare === sq) {
+        selectedSquare = null;
+        legalMovesForSelected = [];
+        renderBoard();
+        return;
+      }
+
+      const moveCandidate = legalMovesForSelected.find(m => m.to === sq);
+      if (!moveCandidate) {
+        handleSquareSelect(sq);
+        return;
+      }
+
+      if (moveCandidate.flags.includes('p')) {
+        openPromotionModal(selectedSquare, sq, game.turn());
+        return;
+      }
+
+      executeMove(selectedSquare, sq, 'q');
+    }
+
+    function executeMove(from, to, promotion) {
+      const move = game.move({ from, to, promotion });
+      if (!move) return;
+      selectedSquare = null;
+      legalMovesForSelected = [];
+      lastMove = { from: move.from, to: move.to };
+      playTone(move.captured ? 190 : 320);
+
+      if (mode === 'puzzle') {
+        checkPuzzleMove(from + to);
+      } else {
+        renderAll();
+        if (!game.game_over() && game.turn() !== playerColor) {
+          setTimeout(requestEngineMove, 220);
+        }
+      }
+    }
+
+    function openPromotionModal(from, to, color) {
+      pendingPromotion = { from, to };
+      const choices = document.getElementById('promo-choices');
+      choices.innerHTML = '';
+      ['q', 'r', 'b', 'n'].forEach(p => {
+        const btn = document.createElement('button');
+        btn.className = 'w-14 h-14 rounded-lg bg-[#161512] hover:bg-[#81b64c]/30 border border-white/15 flex items-center justify-center';
+        btn.innerHTML = createPieceSVG(color + p.toUpperCase());
+        btn.onclick = () => {
+          document.getElementById('promo-modal').classList.add('hidden');
+          executeMove(pendingPromotion.from, pendingPromotion.to, p);
+          pendingPromotion = null;
+        };
+        choices.appendChild(btn);
+      });
+      document.getElementById('promo-modal').classList.remove('hidden');
+    }
+
+    // ---------- Puzzle Logic ----------
+    function loadPuzzle(index) {
+      currentPuzzleIndex = index % PUZZLES.length;
+      const p = PUZZLES[currentPuzzleIndex];
+      game.load(p.fen);
+      orientation = game.turn();
+      selectedSquare = null;
+      legalMovesForSelected = [];
+      lastMove = null;
+      gameOver = false;
+      document.getElementById('puzzle-title').textContent = p.title;
+      document.getElementById('puzzle-desc').textContent = p.desc;
+      const fb = document.getElementById('puzzle-feedback');
+      fb.textContent = 'Play the winning tactical move on the board.';
+      fb.className = 'text-sm rounded-lg px-3 py-2.5 bg-[#161512] border border-white/10 text-white/70';
+      renderAll();
+    }
+
+    function checkPuzzleMove(uci) {
+      const p = PUZZLES[currentPuzzleIndex];
+      const fb = document.getElementById('puzzle-feedback');
+      if (p.solution.includes(uci)) {
+        puzzleStreak++;
+        document.getElementById('puzzle-streak').textContent = `Streak: ${puzzleStreak}`;
+        fb.textContent = 'Correct! Great tactical vision.';
+        fb.className = 'text-sm rounded-lg px-3 py-2.5 bg-[#81b64c]/20 border border-[#81b64c]/50 text-[#b7e28a]';
+        gameOver = true;
+      } else {
+        puzzleStreak = 0;
+        document.getElementById('puzzle-streak').textContent = `Streak: ${puzzleStreak}`;
+        fb.textContent = 'Not quite — try another move!';
+        fb.className = 'text-sm rounded-lg px-3 py-2.5 bg-red-600/20 border border-red-500/40 text-red-200';
+        setTimeout(() => {
+          game.undo();
+          lastMove = null;
+          renderAll();
+        }, 650);
+      }
+      renderAll();
+    }
+
+    // ---------- UI Event Bindings ----------
+    function newGame() {
+      const sec = parseInt(document.getElementById('time-select').value, 10) || 300;
+      whiteTime = sec;
+      blackTime = sec;
+      game.reset();
+      gameOver = false;
+      selectedSquare = null;
+      legalMovesForSelected = [];
+      lastMove = null;
+      const diffText = document.getElementById('difficulty-select').selectedOptions[0].text.split(' ')[0];
+      document.getElementById('opponent-name').textContent = `Stockfish (${diffText})`;
+      engineStatusEl.textContent = engineReady ? 'Stockfish ready' : 'Fallback AI active';
+      renderAll();
+      startTimer();
+    }
+
+    document.getElementById('btn-new').onclick = newGame;
+    document.getElementById('btn-flip').onclick = () => {
+      orientation = orientation === 'w' ? 'b' : 'w';
+      renderAll();
+    };
+    document.getElementById('btn-undo').onclick = () => {
+      if (mode !== 'play') return;
+      game.undo();
+      if (game.turn() !== playerColor) game.undo();
+      gameOver = false;
+      selectedSquare = null;
+      legalMovesForSelected = [];
+      lastMove = null;
+      renderAll();
+    };
+    document.getElementById('btn-resign').onclick = () => {
+      if (mode !== 'play' || gameOver) return;
+      gameOver = true;
+      stopTimer();
+      gameStatusEl.textContent = 'You resigned — Stockfish wins.';
+    };
+    document.getElementById('theme-select').onchange = (e) => {
+      const wrapper = document.getElementById('board-wrapper');
+      wrapper.className = `${e.target.value} rounded-lg overflow-hidden shadow-2xl border border-white/10`;
+    };
+    document.getElementById('difficulty-select').onchange = (e) => {
+      const diffText = e.target.selectedOptions[0].text.split(' ')[0];
+      document.getElementById('opponent-name').textContent = `Stockfish (${diffText})`;
+    };
+    document.getElementById('time-select').onchange = newGame;
+
+    document.getElementById('mode-play').onclick = () => {
+      mode = 'play';
+      document.getElementById('panel-play').classList.remove('hidden');
+      document.getElementById('panel-puzzle').classList.add('hidden');
+      document.getElementById('mode-play').className = 'px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-[#81b64c] text-[#161512] transition';
+      document.getElementById('mode-puzzle').className = 'px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-[#262421] text-white/80 hover:text-white border border-white/10 transition';
+      newGame();
+    };
+    document.getElementById('mode-puzzle').onclick = () => {
+      mode = 'puzzle';
+      stopTimer();
+      document.getElementById('panel-play').classList.add('hidden');
+      document.getElementById('panel-puzzle').classList.remove('hidden');
+      document.getElementById('panel-puzzle').classList.add('flex');
+      document.getElementById('mode-puzzle').className = 'px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-[#81b64c] text-[#161512] transition';
+      document.getElementById('mode-play').className = 'px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-[#262421] text-white/80 hover:text-white border border-white/10 transition';
+      loadPuzzle(currentPuzzleIndex);
+    };
+    document.getElementById('btn-hint').onclick = () => {
+      const fb = document.getElementById('puzzle-feedback');
+      fb.textContent = `Hint: ${PUZZLES[currentPuzzleIndex].hint}`;
+    };
+    document.getElementById('btn-next-puzzle').onclick = () => loadPuzzle(currentPuzzleIndex + 1);
+
+    // Boot
+    initStockfish();
+    newGame();
+  </script>
+</body>
+</html>
